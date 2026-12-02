@@ -2185,3 +2185,30 @@ The arpeggio outlives the tour: it stops when the visitor plays a note by
 any of the three ways in (mouse, keyboard, MIDI) or loads another patch,
 never because the tour ended — a hand-over that went from sound to silence
 read as a page that had stopped working.
+
+## 2026-12-02 — A note that starts as the last one ends lifts the gate for a sample
+
+Decision:
+NoteInput remembers that its gate fell since the last block. If a note is held again by
+the time the block is written, the gate reads 0 on the block's first sample and 1 after,
+so whatever watches the gate sees the key lift and press again. Two keys that overlap
+still keep the gate high (legato), as before.
+
+Reason:
+Note events land between blocks. A MIDI file starts each note on the tick the previous
+one ends, so the note-off and the next note-on always arrived together and the gate fell
+and rose before any node read it. Every envelope wired to the gate saw one long note:
+patches with a zero sustain (harp, music box, every plucked FM/DX7 voice, 84 of the 286
+examples) played the first note of a song and decayed to silence within seconds. The same
+thing defeated the voice allocator's stolen-voice retrigger.
+
+Alternatives:
+Sample-accurate events inside a block: the right long-term answer, but it touches the
+graph's event path, every host and every golden. Wiring every patch's envelope to the
+trigger output instead: patches are canonical and the fix would need repeating in each
+one, and in each one written later.
+
+Consequences:
+A one-sample release between back-to-back notes, which is what the player did. No golden
+changes (none plays notes back to back). The Godot extension and the WASM build need a
+rebuild to pick it up.

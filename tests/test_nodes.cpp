@@ -1005,6 +1005,39 @@ TEST(note_input_triggers_on_a_note_played_over_a_held_one) {
     CHECK(!gate_ever_low());
 }
 
+// A note-off and the next note-on arriving between the same two blocks: the key did lift,
+// so the gate must show it, or an envelope watching the gate never restarts.
+TEST(note_input_gate_falls_between_back_to_back_notes) {
+    NodeHarness harness("NoteInput", 64, kSampleRate);
+    auto send = [&](soundgraph::NoteEvent::Kind kind, int note) {
+        soundgraph::NoteEvent event;
+        event.kind = kind;
+        event.note = note;
+        event.velocity = 1.0f;
+        harness.node().handle_note_event(event);
+    };
+    send(soundgraph::NoteEvent::Kind::NoteOn, 60);
+    harness.process();
+    CHECK_NEAR(harness.output("gate")[0], 1.0, 1e-6);
+
+    send(soundgraph::NoteEvent::Kind::NoteOff, 60);
+    send(soundgraph::NoteEvent::Kind::NoteOn, 62);
+    harness.process();
+    CHECK_NEAR(harness.output("gate")[0], 0.0, 1e-6);
+    CHECK_NEAR(harness.output("gate")[1], 1.0, 1e-6);
+    CHECK_NEAR(harness.output("gate")[63], 1.0, 1e-6);
+
+    // Only the block that carried the release dips; the note then holds.
+    harness.process();
+    CHECK_NEAR(harness.output("gate")[0], 1.0, 1e-6);
+
+    // A release that stays released is a plain low gate, not a dip and a rise.
+    send(soundgraph::NoteEvent::Kind::NoteOff, 62);
+    harness.process();
+    CHECK_NEAR(harness.output("gate")[0], 0.0, 1e-6);
+    CHECK_NEAR(harness.output("gate")[63], 0.0, 1e-6);
+}
+
 TEST(note_input_trigger_is_a_pulse_not_a_level) {
     NodeHarness harness("NoteInput", 4096, kSampleRate);
     soundgraph::NoteEvent event;
