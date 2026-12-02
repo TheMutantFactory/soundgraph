@@ -67,6 +67,7 @@ public:
         target_note_ = 60.0f;
         current_note_ = 60.0f;
         trigger_remaining_ = 0;
+        released_ = false;
     }
 
     void handle_note_event(const NoteEvent& event) override {
@@ -87,11 +88,13 @@ public:
                 remove_note(event.note);
                 if (held_count_ == 0) {
                     gate_ = 0.0f;
+                    released_ = true;
                 }
                 break;
             case NoteEvent::Kind::AllNotesOff:
                 held_count_ = 0;
                 gate_ = 0.0f;
+                released_ = true;
                 break;
         }
         if (held_count_ > 0) {
@@ -112,10 +115,20 @@ public:
         const float coefficient =
             glide > 0.0f ? std::exp(-6.907755f / (glide * sample_rate_)) : 0.0f;
 
+        // Events land between blocks, so a note that ends and the next that starts in the
+        // same block arrive together: the gate went down and came back up before anybody
+        // read it. Without this the envelope never sees the key lift, so back-to-back
+        // notes (every MIDI file whose next note starts on the tick the last one ends)
+        // glide on one envelope that decays through the whole tune. The gate opens a
+        // sample late instead, which is the falling edge the player actually made. Two
+        // keys overlapping still keep the gate high: that is legato, and not this.
+        const bool dip = released_ && gate_ > 0.0f;
+        released_ = false;
+
         for (int i = 0; i < context.frames; ++i) {
             current_note_ = target_note_ + (current_note_ - target_note_) * coefficient;
             frequency_out[i] = dsp::note_to_frequency(current_note_ + transpose);
-            gate_out[i] = gate_;
+            gate_out[i] = (dip && i == 0) ? 0.0f : gate_;
             velocity_out[i] = velocity_;
             trigger_out[i] = trigger_remaining_ > 0 ? 1.0f : 0.0f;
             if (trigger_remaining_ > 0) {
@@ -160,6 +173,8 @@ private:
     int held_notes_[kMaxHeldNotes] = {};
     int held_count_ = 0;
     float gate_ = 0.0f;
+    // The gate fell since the last block was written.
+    bool released_ = false;
     int trigger_remaining_ = 0;
     float velocity_ = 0.0f;
     float target_note_ = 60.0f;

@@ -413,6 +413,58 @@ TEST(notes_reach_the_note_input_and_drive_the_envelope) {
     CHECK(sounding_peak > 0.2f);
 }
 
+// The bug this guards: a song played through a plucked patch (a harp, a music box, any
+// envelope whose sustain is zero) sounded for a couple of seconds and then went silent for
+// good. A MIDI file starts each note on the tick the last one ended, so the note-off and
+// the next note-on reach the graph together, between two blocks; the gate fell and rose
+// again before any node read it, and the envelope decayed through every note after the
+// first.
+TEST(a_note_that_starts_as_the_last_one_ends_restarts_the_envelope) {
+    GraphDescription graph;
+    graph.nodes.push_back(node("note", "NoteInput"));
+    graph.nodes.push_back(node("osc", "SawOscillator"));
+    graph.nodes.push_back(node("env", "ADSR"));
+    graph.nodes.push_back(node("amp", "Gain"));
+    graph.nodes.push_back(node("out", "StereoOutput"));
+    connect(graph, "note", "frequency", "osc", "frequency");
+    connect(graph, "note", "gate", "env", "gate");
+    connect(graph, "osc", "out", "amp", "in");
+    connect(graph, "env", "out", "amp", "gain");
+    connect(graph, "amp", "out", "out", "left");
+    set(graph, "env", "attack", 0.001);
+    set(graph, "env", "decay", 0.05);
+    set(graph, "env", "sustain", 0.0);
+    set(graph, "out", "level", 1.0);
+
+    soundgraph::Graph runtime;
+    std::vector<Diagnostic> diagnostics;
+    CHECK(runtime.build(graph, NodeRegistry::builtin(), soundgraph::PrepareContext(), diagnostics));
+
+    auto peak_of_next = [&](int frames) {
+        std::vector<float> block(static_cast<std::size_t>(frames), 0.0f);
+        runtime.render(block.data(), nullptr, frames);
+        float peak = 0.0f;
+        for (float sample : block) {
+            peak = std::max(peak, std::fabs(sample));
+        }
+        return peak;
+    };
+
+    runtime.note_on(60, 1.0f);
+    CHECK(peak_of_next(4800) > 0.2f);
+    // Plucked and gone, with the key still down.
+    CHECK(peak_of_next(4800) < 1e-3f);
+
+    // Back to back, with no audio in between: the way every note of a MIDI file arrives.
+    runtime.note_off(60);
+    runtime.note_on(62, 1.0f);
+    CHECK_MESSAGE(peak_of_next(4800) > 0.2f, "the second note should pluck again");
+
+    // Overlapping keys are legato and stay on the one envelope, as they always have.
+    runtime.note_on(64, 1.0f);
+    CHECK_MESSAGE(peak_of_next(4800) < 1e-3f, "a key played over a held one is legato");
+}
+
 TEST(parameter_changes_take_effect_on_the_next_block) {
     GraphDescription graph = simple_chain();
     set(graph, "out", "level", 1.0);
